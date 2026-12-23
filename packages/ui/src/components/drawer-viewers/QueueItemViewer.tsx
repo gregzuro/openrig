@@ -7,8 +7,9 @@
 import { useState } from "react";
 import { SectionHeader } from "../ui/section-header.js";
 import { EmptyState } from "../ui/empty-state.js";
-import { ActorChip, DateChip, FlowChips, QueueStateBadge, TagPill } from "../project/ProjectMetaPrimitives.js";
+import { ActorChip, DateChip, FlowChips, PickupEvidence, QueueStateBadge, TagPill } from "../project/ProjectMetaPrimitives.js";
 import { ToolMark } from "../graphics/RuntimeMark.js";
+import type { QueuePickup } from "../../hooks/useSlices.js";
 
 export interface QueueItemViewerData {
   qitemId: string;
@@ -18,6 +19,10 @@ export interface QueueItemViewerData {
   tags?: string[];
   createdAt?: string;
   body?: string;
+  /** The daemon's pickup reading and its evidence. The drawer shows a copy taken when it opened. */
+  pickup?: QueuePickup | null;
+  /** When the page received the item that reading came from (epoch ms). */
+  pickupReadAt?: number | null;
   related?: Array<{ kind: "file" | "commit" | "slice" | "seat"; label: string; href?: string }>;
   // OPR.0.4.1.19 — Tier-3 drawer = the full queue-item detail: all fields + the
   // full chain. Optional + render-when-present so existing callsites are unaffected.
@@ -53,6 +58,8 @@ export function QueueItemViewer({
   tags,
   createdAt,
   body,
+  pickup,
+  pickupReadAt,
   related,
   updatedAt,
   priority,
@@ -113,6 +120,15 @@ export function QueueItemViewer({
         {state ? (
           <MetaRow label="State">
             <QueueStateBadge state={state} testId="qitem-state" />
+          </MetaRow>
+        ) : null}
+        {pickup?.state ? (
+          <MetaRow label="Pickup">
+            <PickupEvidence pickup={pickup} readAt={pickupReadAt} detail label={false} testId="qitem-pickup" />
+          </MetaRow>
+        ) : fullDetail ? (
+          <MetaRow label="Pickup">
+            <span data-testid="qitem-pickup" className="text-on-surface-variant">—</span>
           </MetaRow>
         ) : null}
         {tags && tags.length > 0 ? (

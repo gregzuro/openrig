@@ -73,6 +73,60 @@ describe("Drawer viewers (P4-1) render with canonical props", () => {
     expect(getByTestId("queue-item-viewer").querySelector("li svg")).toBeTruthy();
   });
 
+  it("#5293 (c): QueueItemViewer shows the pickup reading, its evidence and when it was read, a closed item's included", () => {
+    const evidence = "owner idle at prompt with a live background shell; no queue change for 12 min (grace 60 min)";
+    const readAt = Date.parse("2026-05-06T18:04:00Z");
+    const working = render(
+      <QueueItemViewer
+        qitemId="qitem-shell"
+        state="in-progress"
+        pickup={{ state: "working", evidence, grace: "background-shell" }}
+        pickupReadAt={readAt}
+      />,
+    );
+    expect(working.getByText("Pickup")).toBeTruthy();
+    expect(working.getByTestId("qitem-pickup-state").textContent).toBe("Working: background shell");
+    expect(working.getByTestId("qitem-pickup-evidence").textContent).toBe(evidence);
+    const asOf = working.getByTestId("qitem-pickup-as-of");
+    expect(asOf.textContent).toMatch(/^as of /);
+    expect(asOf.getAttribute("title")).toBe("2026-05-06T18:04:00.000Z");
+    working.unmount();
+
+    const closed = render(<QueueItemViewer qitemId="qitem-done" state="done" pickup={{ state: "terminal", evidence: "closed (done)" }} />);
+    expect(closed.getByTestId("qitem-pickup-state").textContent).toBe("Closed");
+    expect(closed.getByTestId("qitem-pickup-evidence").textContent).toBe("closed (done)");
+    expect(closed.queryByTestId("qitem-pickup-as-of")).toBeNull();
+    closed.unmount();
+
+    // A reading with no evidence shows in the drawer, though the lists leave it out.
+    const unclaimed = render(<QueueItemViewer qitemId="qitem-new" state="pending" pickup={{ state: "unclaimed" }} />);
+    expect(unclaimed.getByTestId("qitem-pickup-state").textContent).toBe("Unclaimed");
+  });
+
+  it("#5293 (c): each pickup grace has its own label", () => {
+    const labels: Record<string, string> = {
+      "background-shell": "Working: background shell",
+      "compaction-preparing": "Working: preparing compaction",
+      "restore-pending": "Working: restore owed",
+      "polling-check-in": "Working: checks its queue",
+      "answered-wait": "Working: prompt wait not counted",
+    };
+    for (const [grace, label] of Object.entries(labels)) {
+      const view = render(<QueueItemViewer qitemId={`qitem-${grace}`} pickup={{ state: "working", evidence: "e", grace }} />);
+      expect(view.getByTestId("qitem-pickup-state").textContent).toBe(label);
+      view.unmount();
+    }
+  });
+
+  it("#5293 (c): QueueItemViewer leaves pickup out without one, and the full view marks it missing", () => {
+    const compact = render(<QueueItemViewer qitemId="qitem-old" state="pending" />);
+    expect(compact.queryByTestId("qitem-pickup")).toBeNull();
+    compact.unmount();
+
+    const full = render(<QueueItemViewer qitemId="qitem-old" state="pending" pickup={null} fullDetail />);
+    expect(full.getByTestId("qitem-pickup").textContent).toBe("—");
+  });
+
   it("QueueItemViewer empty-state when no qitemId", () => {
     const { getByTestId } = render(<QueueItemViewer qitemId="" />);
     expect(getByTestId("queue-item-viewer-empty")).toBeTruthy();

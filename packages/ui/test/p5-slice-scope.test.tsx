@@ -36,6 +36,8 @@ function renderSliceScope(opts: {
   sliceId: string;
   detail?: SliceDetail | null;
   status?: number;
+  /** Per-qitem field overrides served by /api/queue/:id. */
+  items?: Record<string, Record<string, unknown>>;
 }): { setSelection: ReturnType<typeof vi.fn> } & ReturnType<typeof render> {
   const setSelection = vi.fn();
   // Mock /api/slices/:name response.
@@ -49,11 +51,9 @@ function renderSliceScope(opts: {
       }
       return new Response(JSON.stringify(opts.detail), { status: 200 });
     }
-    if (url.includes("/api/queue/qitem-A")) {
-      return new Response(JSON.stringify(makeQueueItem("qitem-A", "Body for qitem-A")));
-    }
-    if (url.includes("/api/queue/qitem-B")) {
-      return new Response(JSON.stringify(makeQueueItem("qitem-B", "Body for qitem-B")));
+    const queued = /\/api\/queue\/(qitem-[A-Z])$/.exec(url)?.[1];
+    if (queued) {
+      return new Response(JSON.stringify({ ...makeQueueItem(queued, `Body for ${queued}`), ...opts.items?.[queued] }));
     }
     if (url.includes("/api/files/roots")) {
       // OPR.0.4.1 AC-4-FF: the Artifacts tab now mounts ArtifactsNavigator. With no
@@ -257,8 +257,86 @@ describe("SliceScopePage P5-2 tab content piping", () => {
         tags: ["demo"],
         createdAt: "2026-05-06T18:00:00Z",
         body: "Body for qitem-A",
+        pickup: null,
+        pickupReadAt: expect.any(Number),
       },
     });
+  });
+
+  it("#5293 (c): queue tab shows each item's pickup reading and evidence, including a background-shell grace", async () => {
+    const shell = {
+      state: "working",
+      evidence: "owner idle at prompt with a live background shell; no queue change for 12 min (grace 60 min)",
+      grace: "background-shell",
+    };
+    const before = Date.now();
+    const { container, findByTestId, queryByTestId, setSelection } = renderSliceScope({
+      sliceId: "idea-ledger",
+      detail: makeDetail({ qitemIds: ["qitem-A", "qitem-B", "qitem-C"] }),
+      items: {
+        "qitem-A": { pickup: shell },
+        "qitem-B": { pickup: { state: "needs-input", evidence: "owner needs input: permission_request", stall: "no meaningful queue change for 9 min" } },
+        "qitem-C": { state: "done", pickup: { state: "terminal", evidence: "closed (done)" } },
+      },
+    });
+    await findByTestId("project-tab-nav");
+    fireEvent.click(container.querySelector("[data-testid='project-tab-queue']")!);
+
+    const shellPickup = await findByTestId("slice-queue-pickup-qitem-A");
+    expect(shellPickup.textContent).toContain("Pickup");
+    expect((await findByTestId("slice-queue-pickup-qitem-A-state")).textContent).toBe("Working: background shell");
+    expect((await findByTestId("slice-queue-pickup-qitem-A-evidence")).textContent).toBe(shell.evidence);
+    // The reading moves with the clock and no event refreshes it, so it says when it was read.
+    const asOf = await findByTestId("slice-queue-pickup-qitem-A-as-of");
+    expect(asOf.textContent).toMatch(/^as of /);
+    const readAt = Date.parse(asOf.getAttribute("title")!);
+    expect(readAt).toBeGreaterThanOrEqual(before - 1000);
+
+    expect((await findByTestId("slice-queue-pickup-qitem-B-state")).textContent).toBe("Needs input");
+    expect((await findByTestId("slice-queue-pickup-qitem-B-evidence")).textContent).toBe("owner needs input: permission_request");
+    expect((await findByTestId("slice-queue-pickup-qitem-B-stall")).textContent).toBe(
+      "Would read stalled without the input wait: no meaningful queue change for 9 min",
+    );
+
+    // A closed item's reading only repeats its state, so the list leaves it out.
+    await findByTestId("slice-queue-meta-qitem-C");
+    expect(queryByTestId("slice-queue-pickup-qitem-C")).toBeNull();
+
+    // The drawer gets the reading with the time it was read.
+    fireEvent.click(await findByTestId("slice-queue-trigger-qitem-A"));
+    expect(setSelection).toHaveBeenCalledWith({
+      type: "qitem",
+      data: expect.objectContaining({ qitemId: "qitem-A", pickup: shell, pickupReadAt: readAt }),
+    });
+  });
+
+  it("#5293 (c): queue tab leaves out a reading with no evidence and no grace, which repeats the state badge", async () => {
+    const { container, findByTestId, queryByTestId } = renderSliceScope({
+      sliceId: "idea-ledger",
+      detail: makeDetail({ qitemIds: ["qitem-A", "qitem-B", "qitem-C"] }),
+      items: {
+        "qitem-A": { state: "pending", pickup: { state: "unclaimed" } },
+        "qitem-B": { state: "blocked", pickup: { state: "parked" } },
+        "qitem-C": { pickup: { state: "working" } },
+      },
+    });
+    await findByTestId("project-tab-nav");
+    fireEvent.click(container.querySelector("[data-testid='project-tab-queue']")!);
+    for (const id of ["qitem-A", "qitem-B", "qitem-C"]) {
+      await findByTestId(`slice-queue-meta-${id}`);
+      expect(queryByTestId(`slice-queue-pickup-${id}`)).toBeNull();
+    }
+  });
+
+  it("#5293 (c): an item from a daemon that serves no pickup shows no pickup line", async () => {
+    const { container, findByTestId, queryByTestId } = renderSliceScope({
+      sliceId: "idea-ledger",
+      detail: makeDetail(),
+    });
+    await findByTestId("project-tab-nav");
+    fireEvent.click(container.querySelector("[data-testid='project-tab-queue']")!);
+    await findByTestId("slice-queue-meta-qitem-A");
+    expect(queryByTestId("slice-queue-pickup-qitem-A")).toBeNull();
   });
 
   it("queue tab empty-state when slice has no qitemIds", async () => {

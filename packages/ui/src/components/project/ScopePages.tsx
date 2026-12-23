@@ -64,6 +64,7 @@ import {
   DateChip,
   EventBadge,
   FlowChips,
+  PickupEvidence,
   ProjectPill,
   QueueCountIcon,
   QueueStateBadge,
@@ -342,10 +343,12 @@ function ScopeProgressRollup({
 function ScopeQueueRollup({
   qitemIds,
   queueItemsById,
+  readAtById,
   isFetching,
 }: {
   qitemIds: string[];
   queueItemsById: Map<string, QueueItemDetail>;
+  readAtById: Map<string, number>;
   isFetching: boolean;
 }) {
   // V0.3.1 slice 17 founder-walk-workspace-state-correctness — walk item 10 (slice queue descending order). Latest qitem at top. Prefer
@@ -376,7 +379,7 @@ function ScopeQueueRollup({
           return (
             <li key={qitemId} className="bg-surface-lowest/35 backdrop-blur-sm">
               <QueueItemTrigger
-                data={queueItemViewerData(qitemId, item)}
+                data={queueItemViewerData(qitemId, item, readAtById.get(qitemId))}
                 testId={`scope-queue-trigger-${qitemId}`}
                 className="block w-full px-3 py-2 text-left font-mono text-xs transition-colors hover:bg-surface-lowest/55"
               >
@@ -389,6 +392,7 @@ function ScopeQueueRollup({
                 </span>
                 {item ? (
                   <span className="mt-2 block space-y-2">
+                    <PickupEvidence pickup={item.pickup} readAt={readAtById.get(qitemId)} testId={`scope-queue-pickup-${qitemId}`} />
                     <FlowChips source={item.sourceSession} destination={item.destinationSession} muted />
                     <span className="flex flex-wrap gap-1.5">
                       {(item.tags ?? []).slice(0, 5).map((tag) => <TagPill key={tag} tag={tag} />)}
@@ -448,7 +452,7 @@ function ScopeArtifactsRollup({
 
 // Exported for focused unit coverage (OPR.0.4.1.18): the QA-blocking bug was
 // this mapper hardcoding summary: null, so the regression guard tests it directly.
-export function toStoryInput(item: QueueItemDetail): StoryQitemInput {
+export function toStoryInput(item: QueueItemDetail, readAt?: number | null): StoryQitemInput {
   return {
     qitemId: item.qitemId,
     tsCreated: item.tsCreated,
@@ -481,6 +485,8 @@ export function toStoryInput(item: QueueItemDetail): StoryQitemInput {
     lastHeartbeat: item.lastHeartbeat ?? null,
     resolution: item.resolution ?? null,
     targetRepo: item.targetRepo ?? null,
+    pickup: item.pickup ?? null,
+    pickupReadAt: readAt ?? null,
   };
 }
 
@@ -489,16 +495,18 @@ export function toStoryInput(item: QueueItemDetail): StoryQitemInput {
 // from the scope's queue items (chain_of_record + handoff lineage).
 function ScopeStoryRollup({
   queueItemsById,
+  readAtById,
   isFetching,
 }: {
   rows: SliceListEntry[];
   detailsByName: Map<string, SliceDetail>;
   queueItemsById: Map<string, QueueItemDetail>;
+  readAtById: Map<string, number>;
   isFetching: boolean;
 }) {
   const forest = useMemo(
-    () => buildStoryForest(Array.from(queueItemsById.values()).map(toStoryInput)),
-    [queueItemsById],
+    () => buildStoryForest(Array.from(queueItemsById.values()).map((item) => toStoryInput(item, readAtById.get(item.qitemId)))),
+    [queueItemsById, readAtById],
   );
   if (isFetching && forest.nodes.length === 0) {
     return <PlaceholderTab label="LOADING STORY" description="Reading queue lineage." />;
@@ -749,6 +757,7 @@ export function WorkspaceScopePage() {
           rows={rollup.rows}
           detailsByName={rollup.details.itemsByName}
           queueItemsById={rollup.queueItems.itemsById}
+          readAtById={rollup.queueItems.readAtById}
           isFetching={rollup.details.isFetching || rollup.queueItems.isFetching}
         />
       ) : null}
@@ -777,6 +786,7 @@ export function WorkspaceScopePage() {
         <ScopeQueueRollup
           qitemIds={rollup.qitemIds}
           queueItemsById={rollup.queueItems.itemsById}
+          readAtById={rollup.queueItems.readAtById}
           isFetching={rollup.details.isFetching || rollup.queueItems.isFetching}
         />
       ) : null}
@@ -898,6 +908,7 @@ export function MissionScopePage() {
           rows={rollup.rows}
           detailsByName={rollup.details.itemsByName}
           queueItemsById={rollup.queueItems.itemsById}
+          readAtById={rollup.queueItems.readAtById}
           isFetching={rollup.details.isFetching || rollup.queueItems.isFetching}
         />
       ) : null}
@@ -1004,6 +1015,7 @@ export function MissionScopePage() {
         <ScopeQueueRollup
           qitemIds={rollup.qitemIds}
           queueItemsById={rollup.queueItems.itemsById}
+          readAtById={rollup.queueItems.readAtById}
           isFetching={rollup.details.isFetching || rollup.queueItems.isFetching}
         />
       ) : null}
@@ -1038,7 +1050,7 @@ export function MissionScopePage() {
   );
 }
 
-function queueItemViewerData(qitemId: string, item: QueueItemDetail | undefined) {
+function queueItemViewerData(qitemId: string, item: QueueItemDetail | undefined, readAt?: number) {
   return {
     qitemId,
     source: item?.sourceSession,
@@ -1047,6 +1059,8 @@ function queueItemViewerData(qitemId: string, item: QueueItemDetail | undefined)
     tags: item?.tags ?? undefined,
     createdAt: item?.tsCreated,
     body: item?.body,
+    pickup: item?.pickup ?? null,
+    pickupReadAt: readAt ?? null,
   };
 }
 
@@ -1060,10 +1074,12 @@ function queueBodyPreview(qitemId: string, item: QueueItemDetail | undefined): s
 function SliceQueueTab({
   qitemIds,
   queueItemsById,
+  readAtById,
   queueItemsFetching,
 }: {
   qitemIds: string[];
   queueItemsById: Map<string, QueueItemDetail>;
+  readAtById: Map<string, number>;
   queueItemsFetching: boolean;
 }) {
   // V1 attempt-3 Phase 5 P5-2: slice queue tab. Each qitem id is wrapped in
@@ -1098,7 +1114,7 @@ function SliceQueueTab({
           return (
             <li key={qitemId} className="bg-surface-lowest/35 backdrop-blur-sm">
               <QueueItemTrigger
-                data={queueItemViewerData(qitemId, item)}
+                data={queueItemViewerData(qitemId, item, readAtById.get(qitemId))}
                 testId={`slice-queue-trigger-${qitemId}`}
                 className="block w-full px-3 py-2 text-left hover:bg-surface-lowest/55 transition-colors font-mono text-xs"
               >
@@ -1114,6 +1130,7 @@ function SliceQueueTab({
                     data-testid={`slice-queue-meta-${qitemId}`}
                     className="mt-2 block space-y-2 text-[10px] text-on-surface-variant"
                   >
+                    <PickupEvidence pickup={item.pickup} readAt={readAtById.get(qitemId)} testId={`slice-queue-pickup-${qitemId}`} />
                     <FlowChips source={item.sourceSession} destination={item.destinationSession} muted />
                     <span className="flex flex-wrap gap-1.5">
                       <TagPill tag={qitemId} />
@@ -1318,6 +1335,7 @@ export function SliceScopePage() {
           rows={[]}
           detailsByName={new Map<string, SliceDetail>()}
           queueItemsById={queueItemsById}
+          readAtById={queueItems.readAtById}
           isFetching={false}
         />
       ) : null}
@@ -1373,6 +1391,7 @@ export function SliceScopePage() {
         <SliceQueueTab
           qitemIds={detail.qitemIds}
           queueItemsById={queueItemsById}
+          readAtById={queueItems.readAtById}
           queueItemsFetching={queueItems.isFetching}
         />
       ) : null}

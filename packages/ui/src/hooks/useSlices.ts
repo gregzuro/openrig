@@ -384,7 +384,21 @@ export function proofAssetUrl(sliceName: string, relPath: string): string {
   return `/api/slices/${encodeURIComponent(sliceName)}/proof-asset/${encodeURI(relPath)}`;
 }
 
+/** The daemon's pickup receipt for a queue item (queue-pickup.ts PickupReceipt), derived when the item is read and
+ *  served on /api/queue/:id and /api/queue/list. */
+export interface QueuePickup {
+  state: "unclaimed" | "working" | "needs-input" | "stalled-after-claim" | "parked" | "terminal" | (string & {});
+  /** Why the item reads this way: a stall, an input wait, or the grace (such as a background shell) keeping it working. */
+  evidence?: string;
+  /** needs-input only: the stall this claim would read without the input wait. */
+  stall?: string;
+  /** Set when the item reads working only on a bounded grace, not on activity or queue motion. */
+  grace?: string;
+}
+
 export interface QueueItemDetail {
+  /** Pickup state and evidence as of this read. Absent from daemons that predate pickup receipts. */
+  pickup?: QueuePickup | null;
   /** Structured questions already included in the queue API response. */
   humanQuestions?: unknown[] | null;
   /** Recorded answers keyed by question id, served by /api/queue/:id and /api/queue/list. */
@@ -440,6 +454,9 @@ export interface QueueItemDetail {
 
 export interface QueueItemMapResult {
   itemsById: Map<string, QueueItemDetail>;
+  /** When this page last received each item (epoch ms). The daemon derives `pickup` when the item is read and the
+   *  reading moves with the clock, so this is the time a shown pickup reading is as of. */
+  readAtById: Map<string, number>;
   isFetching: boolean;
   missingIds: string[];
 }
@@ -466,17 +483,21 @@ export function useQueueItemMap(qitemIds: string[]): QueueItemMapResult {
 
   return useMemo(() => {
     const itemsById = new Map<string, QueueItemDetail>();
+    const readAtById = new Map<string, number>();
     const missingIds: string[] = [];
     uniqueIds.forEach((qitemId, idx) => {
       const item = queries[idx]?.data;
       if (item) {
         itemsById.set(qitemId, item);
+        const readAt = queries[idx]?.dataUpdatedAt;
+        if (readAt) readAtById.set(qitemId, readAt);
       } else if (queries[idx]?.status === "success") {
         missingIds.push(qitemId);
       }
     });
     return {
       itemsById,
+      readAtById,
       isFetching: queries.some((query) => query.isFetching),
       missingIds,
     };

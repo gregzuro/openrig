@@ -19,6 +19,8 @@
 // so the reconstructor must tolerate chain entries that do not resolve to a known
 // qitem (skip them; never crash).
 
+import type { QueuePickup } from "../hooks/useSlices.js";
+
 export interface StoryQitemInput {
   qitemId: string;
   tsCreated: string;
@@ -46,6 +48,9 @@ export interface StoryQitemInput {
   lastHeartbeat?: string | null;
   resolution?: string | null;
   targetRepo?: string | null;
+  pickup?: QueuePickup | null;
+  /** When the page received the item its pickup reading came from (epoch ms). */
+  pickupReadAt?: number | null;
 }
 
 export interface StoryNode {
@@ -75,6 +80,8 @@ export interface StoryNode {
   lastHeartbeat: string | null;
   resolution: string | null;
   targetRepo: string | null;
+  pickup: QueuePickup | null;
+  pickupReadAt: number | null;
   /** Full chain_of_record (may include unresolved / sentinel entries). */
   chain: string[];
   /** Resolved direct parent qitem id, or null for a root. */
@@ -167,6 +174,8 @@ export function buildStoryForest(items: StoryQitemInput[]): StoryForest {
       lastHeartbeat: item.lastHeartbeat ?? null,
       resolution: item.resolution ?? null,
       targetRepo: item.targetRepo ?? null,
+      pickup: item.pickup ?? null,
+      pickupReadAt: item.pickupReadAt ?? null,
       chain: item.chainOfRecord ?? [],
       parentId: resolveParent(item, known),
       childIds: [],

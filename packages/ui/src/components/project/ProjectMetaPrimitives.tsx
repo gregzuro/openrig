@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 import { parseSessionName } from "../../lib/session-name.js";
-import { proofAssetUrl } from "../../hooks/useSlices.js";
+import { proofAssetUrl, type QueuePickup } from "../../hooks/useSlices.js";
 import { ActorMark, ToolMark } from "../graphics/RuntimeMark.js";
 
 export type ProjectMetaTone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -231,6 +231,86 @@ export function EventBadge({ kind, compact, testId }: { kind: string; compact?: 
 
 export function QueueStateBadge({ state, compact, testId }: { state: string | undefined | null; compact?: boolean; testId?: string }) {
   return <ProjectPill token={queueStateToken(state)} compact={compact} testId={testId} />;
+}
+
+/** What holds a working reading when only a grace does (queue-pickup.ts PickupReceipt.grace). */
+const PICKUP_GRACE_LABEL: Record<string, string> = {
+  "background-shell": "background shell",
+  "compaction-preparing": "preparing compaction",
+  "restore-pending": "restore owed",
+  "polling-check-in": "checks its queue",
+  "answered-wait": "prompt wait not counted",
+};
+
+/** The pickup state as a pill. A working reading held only by a grace names the grace, so a seat kept working by a
+ *  background shell reads differently from one with working activity. */
+export function pickupToken(pickup: QueuePickup): ProjectToken {
+  switch (pickup.state) {
+    case "unclaimed":
+      return { label: "Unclaimed", tone: "warning", icon: Clock };
+    case "working": {
+      const grace = pickup.grace ? PICKUP_GRACE_LABEL[pickup.grace] ?? humanizeCodeLabel(pickup.grace).toLowerCase() : null;
+      return { label: grace ? `Working: ${grace}` : "Working", tone: "info", icon: UserCheck };
+    }
+    case "needs-input":
+      return { label: "Needs input", tone: "danger", icon: CircleAlert };
+    case "stalled-after-claim":
+      return { label: "Stalled after claim", tone: "danger", icon: CircleAlert };
+    case "parked":
+      return { label: "Parked", tone: "neutral", icon: Clock };
+    case "terminal":
+      return { label: "Closed", tone: "neutral", icon: CheckCircle2 };
+    default:
+      return { label: humanizeCodeLabel(pickup.state), tone: "neutral", icon: History };
+  }
+}
+
+/** The daemon's pickup reading for a queue item, the evidence behind it, and the time it was read. The daemon derives
+ *  the reading when the item is read and it moves with the clock (a claim stalls, a grace runs out) with no queue
+ *  event, so a shown reading always says when it is from.
+ *
+ *  In a list (detail off) only a reading that adds to the row's state badge shows: one with evidence or a grace, and
+ *  not a closed one. The drawer (detail on) shows every reading. Renders spans only: callers put it inside a trigger
+ *  button. */
+export function PickupEvidence({
+  pickup,
+  readAt,
+  detail = false,
+  label = true,
+  testId,
+}: {
+  pickup: QueuePickup | null | undefined;
+  /** When this page received the item (epoch ms). */
+  readAt?: number | null;
+  detail?: boolean;
+  /** Prefix the reading with "Pickup"; off where the caller labels the row. */
+  label?: boolean;
+  testId?: string;
+}) {
+  if (!pickup?.state) return null;
+  if (!detail && (pickup.state === "terminal" || (!pickup.evidence && !pickup.grace))) return null;
+  const readAtIso = readAt ? new Date(readAt).toISOString() : null;
+  return (
+    <span data-testid={testId} className="flex min-w-0 flex-wrap items-baseline gap-1.5 font-mono text-[10px] text-on-surface-variant">
+      {label ? <span className="uppercase tracking-[0.10em]">Pickup</span> : null}
+      <ProjectPill token={pickupToken(pickup)} compact testId={testId ? `${testId}-state` : undefined} />
+      {pickup.evidence ? (
+        <span data-testid={testId ? `${testId}-evidence` : undefined} className="min-w-0 break-words text-on-surface">
+          {pickup.evidence}
+        </span>
+      ) : null}
+      {pickup.stall ? (
+        <span data-testid={testId ? `${testId}-stall` : undefined} className="min-w-0 break-words">
+          Would read stalled without the input wait: {pickup.stall}
+        </span>
+      ) : null}
+      {readAtIso ? (
+        <span data-testid={testId ? `${testId}-as-of` : undefined} className="shrink-0" title={readAtIso}>
+          as of {formatFriendlyDate(readAtIso)}
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 export function QueueCountIcon({

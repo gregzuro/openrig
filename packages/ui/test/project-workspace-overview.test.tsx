@@ -16,8 +16,12 @@ import type { SliceDetail } from "../src/hooks/useSlices.js";
 const mockFetch = vi.fn();
 globalThis.fetch = mockFetch;
 
+/** Fields a test lays over the qitem-A served by /api/queue/qitem-A. */
+let qitemAOverrides: Record<string, unknown> = {};
+
 beforeEach(() => {
   mockFetch.mockReset();
+  qitemAOverrides = {};
 });
 
 afterEach(() => {
@@ -134,6 +138,7 @@ function installFetchMock(opts: { psEntries?: PsEntry[] } = {}) {
         tier: "fast",
         tags: ["RELEASE-PROOF"],
         body: "Full queue body for workspace rollup.",
+        ...qitemAOverrides,
       }), { status: 200 });
     }
     if (url.includes("/api/slices?")) {
@@ -369,5 +374,28 @@ describe("WorkspaceScopePage overview", () => {
     fireEvent.click(await findByTestId("project-tab-story"));
     expect(await findByTestId("scope-story-rollup")).toBeTruthy();
     expect(queryByText("seed-slice-active")).toBeNull();
+  });
+
+  it("#5293 (c): the mission Queue rollup shows a claimed item's pickup reading, its evidence and when it was read", async () => {
+    const evidence = "owner idle at prompt with a live background shell; no queue change for 12 min (grace 60 min)";
+    qitemAOverrides = { state: "in-progress", pickup: { state: "working", evidence, grace: "background-shell" } };
+    const before = Date.now();
+    const { findByTestId } = renderMissionScope();
+
+    fireEvent.click(await findByTestId("project-tab-queue"));
+    expect((await findByTestId("scope-queue-pickup-qitem-A-state")).textContent).toBe("Working: background shell");
+    expect((await findByTestId("scope-queue-pickup-qitem-A-evidence")).textContent).toBe(evidence);
+    const asOf = await findByTestId("scope-queue-pickup-qitem-A-as-of");
+    expect(asOf.textContent).toMatch(/^as of /);
+    expect(Date.parse(asOf.getAttribute("title")!)).toBeGreaterThanOrEqual(before - 1000);
+  });
+
+  it("#5293 (c): the workspace Queue rollup leaves out a closed item's reading", async () => {
+    qitemAOverrides = { pickup: { state: "terminal", evidence: "closed (done)" } };
+    const { findByTestId, queryByTestId } = renderWorkspaceScope();
+
+    fireEvent.click(await findByTestId("project-tab-queue"));
+    expect((await findByTestId("scope-queue-trigger-qitem-A")).textContent).toContain("Full queue body");
+    expect(queryByTestId("scope-queue-pickup-qitem-A")).toBeNull();
   });
 });

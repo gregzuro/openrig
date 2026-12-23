@@ -100,6 +100,8 @@ function toViewerData(node: StoryNode): QueueItemViewerData {
     lastHeartbeat: node.lastHeartbeat,
     resolution: node.resolution,
     targetRepo: node.targetRepo,
+    pickup: node.pickup,
+    pickupReadAt: node.pickupReadAt,
     chain: node.chain,
     // Tier-3 = the full source-of-truth view: render EVERY field labeled, empties
     // shown as "—" (not hidden). Other QueueItemViewer callsites stay compact.
