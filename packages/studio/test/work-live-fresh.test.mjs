@@ -1,0 +1,63 @@
+// Work's Live isn't redrawn by the shell (#5589: it keeps the feed's scroll), and that redraw was what applied the page cache's newer
+// answers. Live draws at once from the cache, then reads the list and the roster (and, at mission level, the plan) fresh once and draws
+// them in place. Calm keeps the shell's redraw and reads no more than before. Invented names only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { toHtml } from "./browser/tpl-string.mjs";
+import workPlace from "../web/places/work/index.mjs";
+
+// A stand-in document for the whole file (Live's timers can still run a moment after a page's signal is aborted): each element keeps
+// what was last drawn into it.
+const css = { sheet: {}, addEventListener() {} };
+globalThis.document = { querySelector: () => css, createElement: () => ({ ...css, setAttribute() {} }), head: { appendChild() {} } };
+test.after(() => { delete globalThis.document; });
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
+const at = new Date().toISOString();
+const item = (id, title) => ({ id, title, state: "pending", from: "lead@demo", assignee: "maker@demo", tsCreated: at, tsUpdated: at });
+const PLAN = { ok: true, mission: { id: "site", title: "New website" }, slices: [] };
+
+async function page(r) {
+  const drawn = new Map(), doc = { createElement: () => mk() };
+  function mk() { const e = /** @type {any} */ ({ style: {}, parentNode: null, ownerDocument: doc, isConnected: false, querySelector: () => null, querySelectorAll: () => [],
+    append(...kids) { for (const k of kids) k.parentNode = e; }, insertBefore(k) { k.parentNode = e; }, addEventListener() {}, setAttribute() {}, removeAttribute() {},
+    classList: { toggle() {}, add() {}, remove() {} }, replaceChildren(...kids) { for (const k of kids) k.parentNode = e; } });
+    e._$litPart$ = { _$AI: (v) => { drawn.set(e, toHtml(v)); } }; return e; }
+  const reads = [], el = mk(), ac = new AbortController();
+  // The page cache's answer is an earlier one; the host's (a fresh read) is the newer one.
+  const api = async (p, init = {}) => {
+    reads.push(`${init.fresh ? "fresh " : ""}${p.split("?")[0]}`);
+    if (p.startsWith("/api/places/work/list")) return { items: [init.fresh ? item("q2", "Newer item from the host") : item("q1", "Earlier item from the cache")] };
+    if (p.startsWith("/api/places/work/plan")) return r.mission ? PLAN : { ok: false, status: 404 };
+    if (p === "/api/studio/agents") return { agents: [] };
+    return { ok: false, status: 404 };
+  };
+  try {
+    await workPlace.main(el, r, { href: (t) => JSON.stringify(t), me: { name: "Maya" }, api }, ac.signal);
+    await settle();
+    return { html: [...drawn.values()].join("\n"), reads };
+  } finally { ac.abort(); }
+}
+
+test("a project in Live: the cached list draws at once, then the fresh list and roster are drawn in place", async () => {
+  const { html, reads } = await page({ project: "bakery", live: true });
+  assert.match(html, /Newer item from the host/);
+  assert.doesNotMatch(html, /Earlier item from the cache/);
+  assert.ok(reads.includes("/api/places/work/list") && reads.includes("fresh /api/places/work/list"), reads.join(", "));
+  assert.ok(reads.includes("fresh /api/studio/agents"), reads.join(", "));
+});
+
+test("a project in Calm: no extra fresh reads (the shell's redraw still applies newer answers)", async () => {
+  const { html, reads } = await page({ project: "bakery" });
+  assert.match(html, /Earlier item from the cache/);
+  assert.ok(!reads.some((x) => x === "fresh /api/places/work/list" || x === "fresh /api/studio/agents"), reads.join(", "));
+});
+
+test("a mission in Live: the plan and the list are read fresh once and painted in place; in Calm they aren't", async () => {
+  const live = await page({ mission: "site", project: "bakery", live: true });
+  assert.equal(live.reads.filter((x) => x === "fresh /api/places/work/plan").length, 1, live.reads.join(", "));
+  assert.equal(live.reads.filter((x) => x === "fresh /api/places/work/list").length, 1, live.reads.join(", "));
+  assert.match(live.html, /Newer item from the host/); assert.doesNotMatch(live.html, /Earlier item from the cache/);
+  const calm = await page({ mission: "site", project: "bakery" });
+  assert.ok(!calm.reads.some((x) => x === "fresh /api/places/work/plan" || x === "fresh /api/places/work/list"), calm.reads.join(", "));
+});
